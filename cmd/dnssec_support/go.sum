@@ -1,5 +1,5 @@
-github.com/altshiftab/dns_utils v0.3.1 h1:1eAwEdoVBnIFzOGNwBXCIi7CP1SZPOn3BspdffFIGZ4=
-github.com/altshiftab/dns_utils v0.3.1/go.mod h1:Lvq2wPP0VA0DiT07XdjIYbXM2Zpsn4MN5Z4odFRdrOA=
+github.com/altshiftab/dns_utils v0.3.2 h1:7bN6sj/7aX5spl5yMTw0aUFzaQDMh6o+HozHDcY5vFY=
+github.com/altshiftab/dns_utils v0.3.2/go.mod h1:Lvq2wPP0VA0DiT07XdjIYbXM2Zpsn4MN5Z4odFRdrOA=
 github.com/altshiftab/utils_go v1.167.1 h1:gU7LLhQuO9PyOd/HgpA2U+5Tdu2ZWAX1N7JQqAAebzU=
 github.com/altshiftab/utils_go v1.167.1/go.mod h1:lNBqVAWMIhIISNz0pOQnsqRsCPg6S50Q62GH6slGBOk=
 github.com/miekg/dns v1.1.74 h1:L8cDl5Wp6b/17P0GWzWj1kikjJZ1iGhoqSwcxpM1Vok=
