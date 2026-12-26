@@ -356,7 +356,9 @@ func exchangeWithRetry(
 	var err error
 
 	for range udpAttempts {
-		responseMessage, err = Exchange(ctx, message, client, serverAddress)
+		// A copy, as signing a message with TSIG takes its TSIG record away: sent a second time, it
+		// would go out unsigned, and the answer be taken unverified.
+		responseMessage, err = Exchange(ctx, message.Copy(), client, serverAddress)
 		if err == nil || ctx.Err() != nil || !isUdp(client) {
 			break
 		}
@@ -400,6 +402,7 @@ func GetDnsAnswersWithMessage(ctx context.Context, message *dns.Msg, client *dns
 
 	ctxForExchange := dnsUtilsContext.WithDnsContextValue(ctx, dnsContext)
 
+	// Every exchange below is of a copy, so this message is as the caller gave it throughout.
 	responseMessage, err := exchangeWithRetry(ctxForExchange, message, client, serverAddress)
 	if err != nil {
 		return nil, altshiftErrors.NewWithTraceCtx(ctxWithDnsContext, fmt.Errorf("exchange: %w", err))
@@ -412,7 +415,7 @@ func GetDnsAnswersWithMessage(ctx context.Context, message *dns.Msg, client *dns
 		tcpDnsClient := *client
 		tcpDnsClient.Net = "tcp"
 
-		responseMessage, err = Exchange(ctxForExchange, message, &tcpDnsClient, serverAddress)
+		responseMessage, err = Exchange(ctxForExchange, message.Copy(), &tcpDnsClient, serverAddress)
 		if err != nil {
 			return nil, altshiftErrors.NewWithTraceCtx(ctxWithDnsContext, fmt.Errorf("exchange: %w", err))
 		}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -142,5 +144,94 @@ func TestGetDnsAnswerStrings_RetryHonoursContextDeadline(t *testing.T) {
 	}
 	if got := questions.Load(); got > 1 {
 		t.Errorf("the server was asked %d times after the caller's time was up, want 1", got)
+	}
+}
+
+// Signing a message with TSIG takes its TSIG record away, so one that is sent again has to be signed
+// again, or the server answers a question it cannot tell is ours, and nothing vouches for the answer.
+func TestGetDnsAnswersWithMessage_RetryKeepsTsig(t *testing.T) {
+	t.Parallel()
+
+	const keyName = "key.example.com."
+	secrets := map[string]string{keyName: "c2VjcmV0IGZvciB0aGUgdGVzdA=="}
+
+	testCases := []struct {
+		name string
+		// silent and truncated are how the first question is met.
+		silent    bool
+		truncated bool
+	}{
+		{name: "after silence", silent: true},
+		{name: "over tcp, after a truncated answer", truncated: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			var mutex sync.Mutex
+			var signed []bool
+
+			handler := dns.HandlerFunc(func(writer dns.ResponseWriter, request *dns.Msg) {
+				tsig := request.IsTsig()
+
+				mutex.Lock()
+				signed = append(signed, tsig != nil && writer.TsigStatus() == nil)
+				first := len(signed) == 1
+				mutex.Unlock()
+
+				if first && testCase.silent {
+					return
+				}
+
+				response := new(dns.Msg)
+				response.SetReply(request)
+				response.Truncated = first && testCase.truncated
+				if tsig != nil {
+					response.SetTsig(keyName, dns.HmacSHA256, 300, time.Now().Unix())
+				}
+				_ = writer.WriteMsg(response)
+			})
+
+			// The same port for both, as a resolver has.
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+			address := listener.Addr().String()
+			packetConn, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", address)
+			if err != nil {
+				t.Fatalf("listen packet: %v", err)
+			}
+
+			for _, server := range []*dns.Server{
+				{Listener: listener, Handler: handler, TsigSecret: secrets},
+				{PacketConn: packetConn, Handler: handler, TsigSecret: secrets},
+			} {
+				started := make(chan struct{})
+				server.NotifyStartedFunc = func() { close(started) }
+				go func() { _ = server.ActivateAndServe() }()
+				<-started
+				t.Cleanup(func() { _ = server.Shutdown() })
+			}
+
+			message := new(dns.Msg)
+			message.SetQuestion("example.com.", dns.TypeTXT)
+			message.SetTsig(keyName, dns.HmacSHA256, 300, time.Now().Unix())
+
+			client := &dns.Client{ReadTimeout: 300 * time.Millisecond, TsigSecret: secrets}
+			if _, err := GetDnsAnswersWithMessage(t.Context(), message, client, address); err != nil {
+				t.Fatalf("GetDnsAnswersWithMessage() = %v, want nil", err)
+			}
+
+			mutex.Lock()
+			defer mutex.Unlock()
+			if !slices.Equal(signed, []bool{true, true}) {
+				t.Errorf("the questions were signed: %v, want both", signed)
+			}
+			if message.IsTsig() == nil {
+				t.Error("the caller's message lost its signature record")
+			}
+		})
 	}
 }
