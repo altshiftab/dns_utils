@@ -55,6 +55,11 @@ func (c *Client) DomainExists(ctx context.Context, domain string) (bool, error) 
 	return dns_utils.DomainExists(ctx, domain, dnsClient, address)
 }
 
+func (c *Client) GetDnskeyRecords(ctx context.Context, domain string) ([]*dns.DNSKEY, error) {
+	dnsClient, address := c.resolve()
+	return dns_utils.GetDnskeyRecords(ctx, domain, dnsClient, address)
+}
+
 func (c *Client) SupportsDnssec(ctx context.Context, domain string) (bool, error) {
 	dnsClient, address := c.resolve()
 	return dns_utils.SupportsDnssec(ctx, domain, dnsClient, address)

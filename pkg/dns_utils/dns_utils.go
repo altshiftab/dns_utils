@@ -647,9 +647,16 @@ func DomainExists(ctx context.Context, domain string, client *dns.Client, server
 	return true, nil
 }
 
-func SupportsDnssec(ctx context.Context, domain string, client *dns.Client, serverAddress string) (bool, error) {
+// GetDnskeyRecords returns the keys the zone at the domain is signed with, or none for a zone that is not
+// signed.
+func GetDnskeyRecords(
+	ctx context.Context,
+	domain string,
+	client *dns.Client,
+	serverAddress string,
+) ([]*dns.DNSKEY, error) {
 	if domain == "" {
-		return false, nil
+		return nil, nil
 	}
 
 	dnsContext, ok := ctx.Value(dnsUtilsContext.DnsContextKey).(*dnsUtilsTypes.DnsContext)
@@ -662,11 +669,11 @@ func SupportsDnssec(ctx context.Context, domain string, client *dns.Client, serv
 	ctxWithDnsContext := dnsUtilsContext.WithDnsContextValue(ctx, dnsContext)
 
 	if client == nil {
-		return false, altshiftErrors.NewWithTraceCtx(ctxWithDnsContext, nil_error.New("dns client"))
+		return nil, altshiftErrors.NewWithTraceCtx(ctxWithDnsContext, nil_error.New("dns client"))
 	}
 
 	if serverAddress == "" {
-		return false, altshiftErrors.NewWithTraceCtx(ctxWithDnsContext, empty_error.New("dns server"))
+		return nil, altshiftErrors.NewWithTraceCtx(ctxWithDnsContext, empty_error.New("dns server"))
 	}
 
 	message := new(dns.Msg)
@@ -685,19 +692,28 @@ func SupportsDnssec(ctx context.Context, domain string, client *dns.Client, serv
 
 	answers, err := GetDnsAnswersWithMessage(ctxForDownstream, message, client, serverAddress)
 	if err != nil {
-		return false, altshiftErrors.NewWithTraceCtx(
+		return nil, altshiftErrors.NewWithTraceCtx(
 			ctxWithDnsContext,
 			fmt.Errorf("get dns answers with message: %w", err),
 		)
 	}
 
-	dnssecSupported := false
+	var records []*dns.DNSKEY
 	for _, answer := range answers {
-		if _, ok := answer.(*dns.DNSKEY); ok {
-			dnssecSupported = true
-			break
+		if record, ok := answer.(*dns.DNSKEY); ok && record != nil {
+			records = append(records, record)
 		}
 	}
 
-	return dnssecSupported, nil
+	return records, nil
+}
+
+// SupportsDnssec reports whether the zone at the domain is signed.
+func SupportsDnssec(ctx context.Context, domain string, client *dns.Client, serverAddress string) (bool, error) {
+	records, err := GetDnskeyRecords(ctx, domain, client, serverAddress)
+	if err != nil {
+		return false, fmt.Errorf("get dnskey records: %w", err)
+	}
+
+	return len(records) != 0, nil
 }
