@@ -359,7 +359,7 @@ func exchangeWithRetry(
 		// A copy, as signing a message with TSIG takes its TSIG record away: sent a second time, it
 		// would go out unsigned, and the answer be taken unverified.
 		responseMessage, err = Exchange(ctx, message.Copy(), client, serverAddress)
-		if err == nil || ctx.Err() != nil || !isUdp(client) {
+		if err == nil || isOver(ctx) || !isUdp(client) {
 			break
 		}
 
@@ -369,6 +369,18 @@ func exchangeWithRetry(
 	}
 
 	return responseMessage, err
+}
+
+// isOver reports whether the context has ended. Its deadline is the socket's too, and the read may time
+// out an instant before the context learns that it has expired.
+func isOver(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+
+	deadline, ok := ctx.Deadline()
+
+	return ok && !time.Now().Before(deadline)
 }
 
 func isUdp(client *dns.Client) bool {
@@ -682,10 +694,9 @@ func GetDnskeyRecords(
 	message := new(dns.Msg)
 	message.SetQuestion(dns.Fqdn(domain), dns.TypeDNSKEY)
 
-	opt := &dns.OPT{
-		Hdr:    dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT, Class: 4096},
-		Option: []dns.EDNS0{&dns.EDNS0_COOKIE{}},
-	}
+	// Without a cookie: an empty one is malformed (RFC 7873, section 5.2.2), and BIND answers it with
+	// FORMERR.
+	opt := &dns.OPT{Hdr: dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT, Class: 4096}}
 	opt.SetDo()
 
 	message.Extra = append(message.Extra, opt)
