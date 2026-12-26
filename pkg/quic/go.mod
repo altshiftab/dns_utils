@@ -3,7 +3,7 @@ module github.com/altshiftab/dns_utils/pkg/quic
 go 1.27
 
 require (
-	github.com/altshiftab/dns_utils v0.3.0
+	github.com/altshiftab/dns_utils v0.3.1
 	github.com/altshiftab/utils_go v1.167.1
 	github.com/miekg/dns v1.1.74
 	github.com/quic-go/quic-go v0.67.0
