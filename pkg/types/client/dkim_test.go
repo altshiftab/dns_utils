@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,7 +125,9 @@ func startTestDnsServer(t *testing.T, handler dns.HandlerFunc) (*Client, func())
 
 	teardown := func() {
 		_ = server.Shutdown()
-		<-errCh
+		if err := <-errCh; err != nil {
+			t.Errorf("server: %v", err)
+		}
 	}
 
 	return client, teardown
@@ -350,9 +353,9 @@ func TestGetDkimRecordString(t *testing.T) {
 
 	t.Run("composes selector and domain", func(t *testing.T) {
 		t.Parallel()
-		var seen string
+		var seen atomic.Pointer[string]
 		client, teardown := startTestDnsServer(t, func(w dns.ResponseWriter, r *dns.Msg) {
-			seen = r.Question[0].Name
+			seen.Store(&r.Question[0].Name)
 			txtHandler([][]string{{validDkimRecordString}})(w, r)
 		})
 		defer teardown()
@@ -365,8 +368,10 @@ func TestGetDkimRecordString(t *testing.T) {
 			t.Errorf("got = %q, want %q", got, validDkimRecordString)
 		}
 		const wantQuery = "selector1._domainkey.example.com."
-		if seen != wantQuery {
-			t.Errorf("query = %q, want %q", seen, wantQuery)
+		if query := seen.Load(); query == nil {
+			t.Error("the server was not asked")
+		} else if *query != wantQuery {
+			t.Errorf("query = %q, want %q", *query, wantQuery)
 		}
 	})
 
