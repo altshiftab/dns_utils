@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -336,6 +337,44 @@ func Exchange(ctx context.Context, message *dns.Msg, client *dns.Client, serverA
 	return responseMessage, nil
 }
 
+// udpAttempts is how many times a question is sent over UDP before it counts as unanswered: as many as
+// the C library's resolver sends it.
+const udpAttempts = 2
+
+// exchangeWithRetry is Exchange for a caller that wants the answer rather than the exchange. A question
+// that times out over UDP is sent once more, from a new port, since one lost datagram is all it takes.
+//
+// Only silence is met with another attempt. A response that reports a failure is an answer, and TCP
+// makes up for loss by itself. Nor is there another once the caller's own time is up.
+func exchangeWithRetry(
+	ctx context.Context,
+	message *dns.Msg,
+	client *dns.Client,
+	serverAddress string,
+) (*dns.Msg, error) {
+	var responseMessage *dns.Msg
+	var err error
+
+	for range udpAttempts {
+		responseMessage, err = Exchange(ctx, message, client, serverAddress)
+		if err == nil || ctx.Err() != nil || !isUdp(client) {
+			break
+		}
+
+		if netError, ok := errors.AsType[net.Error](err); !ok || !netError.Timeout() {
+			break
+		}
+	}
+
+	return responseMessage, err
+}
+
+func isUdp(client *dns.Client) bool {
+	return client != nil && (client.Net == "" || strings.HasPrefix(client.Net, "udp"))
+}
+
+// GetDnsAnswersWithMessage sends the message and returns the answers in the response, asking again over
+// TCP when the response was truncated, and once more over UDP when there was none.
 func GetDnsAnswersWithMessage(ctx context.Context, message *dns.Msg, client *dns.Client, serverAddress string) ([]dns.RR, error) {
 	if message == nil {
 		return nil, nil
@@ -361,7 +400,7 @@ func GetDnsAnswersWithMessage(ctx context.Context, message *dns.Msg, client *dns
 
 	ctxForExchange := dnsUtilsContext.WithDnsContextValue(ctx, dnsContext)
 
-	responseMessage, err := Exchange(ctxForExchange, message, client, serverAddress)
+	responseMessage, err := exchangeWithRetry(ctxForExchange, message, client, serverAddress)
 	if err != nil {
 		return nil, altshiftErrors.NewWithTraceCtx(ctxWithDnsContext, fmt.Errorf("exchange: %w", err))
 	}
